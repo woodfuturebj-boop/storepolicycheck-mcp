@@ -1,7 +1,7 @@
 {
   "name": "storepolicycheck-mcp",
-  "version": "1.0.0",
-  "description": "Zero-credential MCP server for Claude, Cursor, and AI agents to audit public US/USD Shopify storefronts for Google Merchant Center (GMC) Misrepresentation conflicts, variant JSON-LD price mismatches, plugin fingerprints, and Jan 31, 2027 500x500 px image rules via StorePolicyCheck.",
+  "version": "2.1.0",
+  "description": "Zero-credential read-only MCP server for Claude, Cursor, Windsurf, and AI agents to audit public Shopify storefronts against 22 Google Merchant Center (GMC) Misrepresentation rules, variant JSON-LD price parity, and Jan 31, 2027 500x500 px product image requirements.",
   "type": "module",
   "bin": {
     "storepolicycheck-mcp": "./index.mjs"
@@ -9,7 +9,9 @@
   "main": "./index.mjs",
   "files": [
     "index.mjs",
-    "README.md"
+    "README.md",
+    "glama.json",
+    "LICENSE"
   ],
   "keywords": [
     "mcp",
@@ -25,7 +27,7 @@
   ],
   "author": "StorePolicyCheck <support@storepolicycheck.com>",
   "license": "MIT",
-  "homepage": "https://storepolicycheck.com",
+  "homepage": "https://storepolicycheck.com/mcp",
   "repository": {
     "type": "git",
     "url": "https://github.com/woodfuturebj-boop/storepolicycheck-mcp"
