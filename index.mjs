@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * StorePolicyCheck MCP Server v2.0.0 (Zero-Credential Multi-Market Shopify GMC Verifier)
+ * StorePolicyCheck MCP Server v2.1.0 (Zero-Credential Multi-Market Shopify GMC Verifier)
  * Protocol: Model Context Protocol (JSON-RPC 2.0 over stdio)
+ * Remote Streamable HTTP: https://storepolicycheck.com/api/mcp
  * Docs: https://storepolicycheck.com/openapi.json
  */
 import readline from 'node:readline';
@@ -15,7 +16,7 @@ const TOOLS = [
   {
     name: 'audit_shopify_store_gmc',
     description:
-      'Run a zero-credential, read-only 22-rule Shopify storefront audit across US, UK, EU, CA & AU for Google Merchant Center (GMC) Misrepresentation triggers (cross-page shipping/return contradictions, UK/EU 14-day statutory return minimums, /cart/add.js sneak fees, DNS MX email deliverability, ICANN RDAP domain age, virtual-office addresses, variant JSON-LD price parity, and 500x500 images).',
+      'Run a zero-credential, read-only 22-rule Shopify storefront audit across US, UK, EU, CA & AU for Google Merchant Center (GMC) Misrepresentation triggers (cross-page shipping/return contradictions, UK/EU 14-day statutory return minimums, /cart/add.js sneak fees, DNS MX email deliverability, ICANN RDAP domain age, virtual-office addresses, variant JSON-LD price parity, and 500x500 images). Surfaces verbatim preview evidence, lockedHardConflictsCount, and unlockFixAndAppealKitUrl ($0 if clean; $29 one-time Pass unlocks policy/Liquid fixes, English GMC Re-Review Appeal Change-Log, and 5 live verification re-checks).',
     inputSchema: {
       type: 'object',
       required: ['storeUrl'],
@@ -28,6 +29,11 @@ const TOOLS = [
           type: 'string',
           enum: ['pre_launch', 'warning', 'suspended', 'item_disapproved'],
           description: 'Current GMC review stage (defaults to suspended)',
+        },
+        targetMarket: {
+          type: 'string',
+          enum: ['US', 'GB', 'EU', 'CA', 'AU'],
+          description: 'Optional target market override (defaults to US or auto-detected)',
         },
       },
     },
@@ -60,7 +66,7 @@ const TOOLS = [
   {
     name: 'check_shopify_gmc_catalog_hygiene',
     description:
-      'Scan up to 250 public Shopify SKUs for GMC title promotional spam (FREE SHIPPING, ALL-CAPS), storewide perpetual strikethrough sales, 0g shipping weights, and GTIN/identifier_exists hygiene.',
+      'Scan public Shopify SKUs for GMC title promotional spam (FREE SHIPPING, ALL-CAPS), storewide perpetual strikethrough sales, 0g shipping weights, and GTIN/identifier_exists hygiene.',
     inputSchema: {
       type: 'object',
       required: ['storeUrl'],
@@ -72,12 +78,15 @@ const TOOLS = [
   {
     name: 'check_shopify_500x500_images',
     description:
-      'Sweep up to 250 public Shopify products against Google Merchant Center Jan 31, 2027 500x500 px minimum image enforcement.',
+      'Sweep up to 5,000 public Shopify products against Google Merchant Center Jan 31, 2027 500x500 px minimum image resolution & aspect-ratio specification.',
     inputSchema: {
       type: 'object',
       required: ['storeUrl'],
       properties: {
-        storeUrl: { type: 'string', description: 'Public Shopify store domain or URL' },
+        storeUrl: {
+          type: 'string',
+          description: 'Public Shopify store domain or URL',
+        },
       },
     },
   },
@@ -115,7 +124,7 @@ async function callApi(endpoint, payload) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'User-Agent': 'storepolicycheck-mcp/2.0.0',
+      'User-Agent': 'storepolicycheck-mcp/2.1.0',
     },
     body: JSON.stringify(payload),
   });
@@ -137,24 +146,48 @@ async function executeTool(name, args) {
     const scan = await callApi('/api/scan', {
       inputUrl: String(args?.storeUrl || '').trim(),
       stage: args?.stage || 'suspended',
+      ...(args?.targetMarket ? { targetMarket: args.targetMarket } : {}),
       merchantInput: {},
       sourceGeoSlug: 'mcp-server',
       utmSource: 'storepolicycheck-mcp',
-      referrer: 'https://npmjs.com/package/storepolicycheck-mcp',
+      referrer: 'https://github.com/woodfuturebj-boop/storepolicycheck-mcp',
     });
     const reportRes = await fetch(`${BASE_URL}/api/scan/${scan.operatorToken}`, {
-      headers: { 'User-Agent': 'storepolicycheck-mcp/2.0.0' },
+      headers: { 'User-Agent': 'storepolicycheck-mcp/2.1.0' },
     });
     const report = reportRes.ok ? await reportRes.json() : null;
     const reportUrl = `${BASE_URL}/report/${scan.operatorToken}`;
+    const unlockFixAndAppealKitUrl = `${reportUrl}?utm_source=storepolicycheck-mcp`;
+
+    const findings = Array.isArray(report?.findings) ? report.findings : [];
+    const hardStates = new Set(['confirmed_conflict', 'missing_disclosure', 'conflict', 'missing']);
+    const hardFindings = findings.filter((f) => hardStates.has(f.state));
+    const computedLockedHard = hardFindings.filter((f) => !f.isFreePreviewUnlocked).length;
+    const totalHardFromCounts =
+      typeof report?.counts?.confirmedConflicts === 'number' ||
+      typeof report?.counts?.missingDisclosures === 'number'
+        ? (report?.counts?.confirmedConflicts || 0) + (report?.counts?.missingDisclosures || 0)
+        : hardFindings.length;
+    const lockedHardConflictsCount =
+      typeof report?.lockedHardConflictsCount === 'number'
+        ? report.lockedHardConflictsCount
+        : hardFindings.length > 0
+          ? computedLockedHard
+          : Math.max(0, totalHardFromCounts - (totalHardFromCounts > 0 ? 1 : 0));
+
+    const isClean = totalHardFromCounts === 0 && lockedHardConflictsCount === 0;
+
     return {
       reportUrl,
+      unlockFixAndAppealKitUrl,
       shareUrl: `${BASE_URL}/share/${scan.shareToken}`,
-      market: report?.market || 'US',
+      appealLetterGeneratorUrl: `${BASE_URL}/tools/gmc-misrepresentation-appeal-letter-generator?utm_source=storepolicycheck-mcp`,
+      market: report?.market || args?.targetMarket || 'US',
       currency: report?.currency || 'USD',
       supportStatus: report?.supportStatus || 'unknown',
       counts: report?.counts || null,
-      freePreviewFindings: (report?.findings || [])
+      lockedHardConflictsCount,
+      freePreviewFindings: findings
         .filter((f) => f.isFreePreviewUnlocked || f.state === 'needs_confirmation')
         .slice(0, 6)
         .map((f) => ({
@@ -164,8 +197,12 @@ async function executeTool(name, args) {
           primaryEvidence: f.primaryEvidence?.quote || null,
           secondaryEvidence: f.secondaryEvidence?.quote || null,
         })),
-      nextStep:
-        'Open reportUrl to inspect verbatim quotes, 5-country policy & 3PL patches, drop-in Shopify Liquid ProductGroup code, GMC Supplemental Feed TSV auto-cleaning, Appeal Evidence log, and 5 post-edit re-scans.',
+      passUnlockDetails: isClean
+        ? '$0 if clean — zero confirmed public storefront conflicts were found, so no payment is needed.'
+        : `The $29 one-time Single-Store Pass (no recurring subscription; $0 if clean) unlocks ${lockedHardConflictsCount} locked conflict card(s), ready-to-paste Shopify policy & Liquid fixes, a timestamped English GMC Re-Review Appeal Change-Log (including 3PL warehouse fulfillment disclosure & 90-second verification video outline), and 5 live verification re-checks within 14 days.`,
+      nextStep: isClean
+        ? `Open ${unlockFixAndAppealKitUrl} to review the clean 22-rule verification summary ($0 — no pass needed).`
+        : `Open ${unlockFixAndAppealKitUrl} to inspect verbatim conflict quotes and unlock the $29 one-time Pass (ready-to-paste policy/Liquid fixes, timestamped English GMC Re-Review Appeal Change-Log, and 5 live verification re-checks; $0 if clean).`,
     };
   }
 
@@ -263,7 +300,7 @@ rl.on('line', async (line) => {
         capabilities: { tools: {} },
         serverInfo: {
           name: 'storepolicycheck-mcp',
-          version: '2.0.0',
+          version: '2.1.0',
         },
       },
     });
